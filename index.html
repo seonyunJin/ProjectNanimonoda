@@ -1,0 +1,610 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Corridor Assassin</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 100%; height: 100%;
+    background: #07070a;
+    overflow: hidden;
+    font-family: "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+    color: #fff;
+  }
+  #wrap {
+    position: absolute; left: 50%; top: 50%;
+    width: 480px; height: 720px;
+    transform-origin: center center;
+  }
+  canvas { display: block; width: 480px; height: 720px; }
+  #hud {
+    position: absolute; top: 0; left: 0; right: 0;
+    padding: 14px 0 0; text-align: center; pointer-events: none;
+  }
+  #timer {
+    display: inline-block;
+    font-family: "Consolas", "Courier New", monospace;
+    font-size: 34px; font-weight: 700; letter-spacing: 2px;
+    padding: 4px 18px; border-radius: 8px;
+    background: rgba(0,0,0,.55); border: 1px solid rgba(255,255,255,.15);
+  }
+  #stage {
+    font-size: 15px; font-weight: 800; letter-spacing: 4px; color: #ffd84a;
+    margin-bottom: 6px; text-shadow: 0 2px 0 #000;
+  }
+  #progress {
+    margin-top: 6px; font-size: 13px; color: #aab; letter-spacing: 1px;
+  }
+  .overlay {
+    position: absolute; inset: 0;
+    display: none; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; pointer-events: none;
+  }
+  .overlay.show { display: flex; }
+  #titleScreen { background: rgba(5,5,10,.78); }
+  #titleScreen h1 {
+    font-size: 44px; letter-spacing: 4px; color: #e8e2d0;
+    text-shadow: 0 0 18px rgba(255,60,60,.5);
+  }
+  #titleScreen .sub { margin-top: 6px; color: #c33; letter-spacing: 6px; font-size: 14px; }
+  #titleScreen .help {
+    margin-top: 40px; font-size: 16px; line-height: 2; color: #ccd;
+  }
+  .key {
+    display: inline-block; min-width: 30px; padding: 0 8px; margin: 0 2px;
+    border: 1px solid #889; border-radius: 4px; background: #1b1b24;
+    font-family: "Consolas", monospace; font-size: 14px; line-height: 24px;
+  }
+  .blink { animation: blink 1s steps(2) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  #titleScreen .start { margin-top: 40px; font-size: 20px; color: #fff; }
+
+  #failScreen { background: radial-gradient(ellipse at center, rgba(120,0,0,.25), rgba(0,0,0,.55)); }
+  #failScreen .who {
+    font-size: 64px; font-weight: 900; color: #ff3b30;
+    text-shadow: 0 4px 0 #400, 0 0 24px rgba(255,0,0,.6);
+    animation: shake .35s ease-in-out 2;
+  }
+  @keyframes shake {
+    0%,100% { transform: translateX(0) rotate(0); }
+    25% { transform: translateX(-8px) rotate(-3deg); }
+    75% { transform: translateX(8px) rotate(3deg); }
+  }
+
+  #successScreen { background: rgba(0,0,0,.45); }
+  #successScreen .ok {
+    font-size: 44px; font-weight: 900; letter-spacing: 2px; color: #ffd84a; white-space: nowrap;
+    text-shadow: 0 4px 0 #6a4b00, 0 0 24px rgba(255,210,60,.6);
+  }
+  .stageTag { font-size: 18px; letter-spacing: 6px; color: #ccd; margin-bottom: 6px; }
+  #ranking { display: none; margin-top: 16px; width: 300px; }
+  #ranking.show { display: block; }
+  #ranking h2 { font-size: 16px; letter-spacing: 6px; color: #ccd; margin-bottom: 6px; }
+  #ranking table { width: 100%; border-collapse: collapse; font-family: "Consolas", monospace; font-size: 15px; }
+  #ranking td { padding: 3px 8px; border-bottom: 1px solid rgba(255,255,255,.08); }
+  #ranking td:first-child { text-align: left; width: 48px; color: #aab; }
+  #ranking td:nth-child(2) { text-align: right; }
+  #ranking td:last-child { text-align: right; color: #889; font-size: 12px; }
+  #ranking tr.me td { color: #ffd84a; background: rgba(255,216,74,.12); font-weight: 700; }
+  #ranking .out { margin-top: 6px; font-size: 13px; color: #aab; }
+  #totalTime { margin-top: 6px; font-family: "Consolas", monospace; font-size: 18px; color: #ffd84a; min-height: 22px; }
+  #clearTime {
+    margin-top: 12px; font-family: "Consolas", monospace; font-size: 24px; color: #fff;
+  }
+  .prompt { margin-top: 34px; font-size: 18px; color: #eee; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game" width="480" height="720"></canvas>
+
+  <div id="hud">
+    <div id="stage">STAGE 1</div>
+    <div id="timer">0.000</div>
+    <div id="progress"></div>
+  </div>
+
+  <div id="titleScreen" class="overlay show">
+    <h1>Hitman : Who's there</h1>
+    <div class="help">
+      <span class="key">←</span><span class="key">→</span> 앞쪽 해당 방향 박스 뒤로 숨기<br>
+      <span class="key">SPACE</span> 대상 바로 앞에서 암살
+    </div>
+    <div class="start blink">ENTER 또는 SPACE 로 시작</div>
+  </div>
+
+  <div id="failScreen" class="overlay">
+    <div class="who">누구냐!</div>
+    <div class="prompt">다시하려면 <span class="key">SPACE</span> &nbsp; 타이틀로 <span class="key">ENTER</span></div>
+  </div>
+
+  <div id="successScreen" class="overlay">
+    <div id="clearStage" class="stageTag">STAGE 1</div>
+    <div class="ok" id="okText">MISSION SUCCESS</div>
+    <div id="clearTime">CLEAR TIME 0.000s</div>
+    <div id="totalTime"></div>
+    <div id="ranking"></div>
+    <div class="prompt" id="successPrompt"></div>
+  </div>
+</div>
+
+<script>
+(() => {
+  // ====== 설정 ======
+  const W = 480, H = 720;
+  const BASE_BOXES = 16;      // 1스테이지 박스 개수
+  const BOX_STEP = 8;         // 스테이지마다 추가되는 박스 수
+  const MAX_STAGE = 5;
+  const RANK_KEY = 'corridorAssassin.ranking';
+  const RANK_MAX = 10;
+  let stage = 1, boxCount = BASE_BOXES, totalTime = 0;
+  const BOX_AHEAD = 0.35;     // 박스는 플레이어가 서는 칸보다 살짝 앞에 놓임
+  const LANE = 0.6;           // 박스 좌우 위치 (복도 반폭 대비)
+  const HIDE_LANE = 0.5;      // 숨었을 때 플레이어 좌우 위치
+
+  // 원근 투영
+  const VPX = W / 2, VPY = 150;
+  const Z0 = 1.0, K = 0.35, GROUND = H + 120, HALF = 300;
+  const sc = z => 1 / (1 + (z + Z0) * K);
+  const projY = z => VPY + (GROUND - VPY) * sc(z);
+  const projX = (lat, z) => VPX + lat * HALF * sc(z);
+
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const wrap = document.getElementById('wrap');
+  const timerEl = document.getElementById('timer');
+  const progressEl = document.getElementById('progress');
+  const titleEl = document.getElementById('titleScreen');
+  const failEl = document.getElementById('failScreen');
+  const successEl = document.getElementById('successScreen');
+  const stageEl = document.getElementById('stage');
+  const clearStageEl = document.getElementById('clearStage');
+  const okTextEl = document.getElementById('okText');
+  const totalTimeEl = document.getElementById('totalTime');
+  const successPromptEl = document.getElementById('successPrompt');
+  const rankingEl = document.getElementById('ranking');
+
+  // ====== 랭킹 (이 브라우저의 플레이 기록, 최대 10위) ======
+  let memRanking = []; // 저장소를 쓸 수 없는 환경용 (페이지를 닫기 전까지 유지)
+  function loadRanking() {
+    try {
+      const list = JSON.parse(localStorage.getItem(RANK_KEY) || '[]');
+      if (Array.isArray(list)) memRanking = list;
+    } catch (e) {}
+    return memRanking.slice();
+  }
+  function addRecord(time) {
+    const d = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    const rec = { time, date: `${d.getFullYear()}.${pad(d.getMonth() + 1)}.${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`, id: Date.now() + Math.random() };
+    const list = loadRanking();
+    list.push(rec);
+    list.sort((a, b) => a.time - b.time);
+    const top = list.slice(0, RANK_MAX);
+    memRanking = top;
+    try { localStorage.setItem(RANK_KEY, JSON.stringify(top)); } catch (e) {}
+    return { top, rank: top.findIndex(r => r.id === rec.id) + 1 }; // 0 = 순위권 밖
+  }
+  function showRanking({ top, rank }) {
+    let html = '<h2>RANKING</h2><table>';
+    top.forEach((r, i) => {
+      html += `<tr class="${i + 1 === rank ? 'me' : ''}"><td>${i + 1}위</td><td>${r.time.toFixed(3)}s</td><td>${r.date}</td></tr>`;
+    });
+    html += '</table>';
+    if (!rank) html += '<div class="out">이번 기록은 10위 안에 들지 못했습니다</div>';
+    rankingEl.innerHTML = html;
+    rankingEl.classList.add('show');
+  }
+
+  const KEY = k => `<span class="key">${k}</span>`;
+  const clearTimeEl = document.getElementById('clearTime');
+
+  // ====== 화면 맞춤 ======
+  function fit() {
+    const s = Math.min(window.innerWidth / W, window.innerHeight / H);
+    wrap.style.transform = `translate(-50%, -50%) scale(${s})`;
+  }
+  window.addEventListener('resize', fit);
+  fit();
+
+  // ====== 정적 배경 (한 번만 그림) ======
+  const bg = document.createElement('canvas');
+  bg.width = W; bg.height = H;
+  (function drawBackground() {
+    const b = bg.getContext('2d');
+    // 천장/먼 벽
+    const sky = b.createLinearGradient(0, 0, 0, VPY + 40);
+    sky.addColorStop(0, '#101018'); sky.addColorStop(1, '#1c1c26');
+    b.fillStyle = sky; b.fillRect(0, 0, W, H);
+
+    const zFar = 40;
+    const farY = projY(zFar), farL = projX(-1, zFar), farR = projX(1, zFar);
+    const nearY = GROUND, nearL = VPX - HALF, nearR = VPX + HALF;
+
+    // 바닥
+    const fl = b.createLinearGradient(0, farY, 0, H);
+    fl.addColorStop(0, '#15151b'); fl.addColorStop(1, '#3a3640');
+    b.fillStyle = fl;
+    b.beginPath(); b.moveTo(farL, farY); b.lineTo(farR, farY);
+    b.lineTo(nearR, nearY); b.lineTo(nearL, nearY); b.closePath(); b.fill();
+
+    // 좌/우 벽
+    const wallH = 1.4; // 복도 반폭 대비 벽 높이
+    const topY = z => projY(z) - wallH * HALF * sc(z);
+    function wall(side) {
+      const g = b.createLinearGradient(side < 0 ? 0 : W, 0, VPX, 0);
+      g.addColorStop(0, '#2a2630'); g.addColorStop(1, '#121218');
+      b.fillStyle = g;
+      b.beginPath();
+      b.moveTo(projX(side, zFar), farY);
+      b.lineTo(projX(side, zFar), topY(zFar));
+      b.lineTo(side < 0 ? -200 : W + 200, topY(-1.05));
+      b.lineTo(side < 0 ? -200 : W + 200, H);
+      b.lineTo(projX(side, -0.9), H);
+      b.closePath(); b.fill();
+    }
+    wall(-1); wall(1);
+
+    // 먼 끝 문
+    b.fillStyle = '#0a0a0e';
+    const dw = (farR - farL) * 0.5;
+    b.fillRect(VPX - dw / 2, farY - dw * 1.4, dw, dw * 1.4);
+
+    // 바닥 타일 (가로선)
+    b.strokeStyle = 'rgba(255,255,255,0.05)'; b.lineWidth = 1;
+    for (let z = -0.5; z < zFar; z += 0.5) {
+      const y = projY(z);
+      b.beginPath(); b.moveTo(projX(-1, z), y); b.lineTo(projX(1, z), y); b.stroke();
+    }
+    // 바닥 세로선
+    for (let l = -1; l <= 1.001; l += 0.25) {
+      b.beginPath(); b.moveTo(projX(l, zFar), farY); b.lineTo(projX(l, -0.9), projY(-0.9)); b.stroke();
+    }
+    // 벽 조명
+    for (let z = 1; z < 20; z += 3) {
+      const s = sc(z);
+      for (const side of [-1, 1]) {
+        const x = projX(side * 1.0, z), y = topY(z) + 30 * s;
+        const r = 70 * s;
+        const lg = b.createRadialGradient(x, y, 0, x, y, r);
+        lg.addColorStop(0, 'rgba(255,200,120,0.25)'); lg.addColorStop(1, 'rgba(255,200,120,0)');
+        b.fillStyle = lg; b.beginPath(); b.arc(x, y, r, 0, Math.PI * 2); b.fill();
+        b.fillStyle = 'rgba(255,210,140,0.8)';
+        b.fillRect(x - 6 * s - (side > 0 ? 4 * s : 0), y - 3 * s, 10 * s, 6 * s);
+      }
+    }
+    // 비네트
+    const v = b.createRadialGradient(VPX, H * 0.55, 150, VPX, H * 0.55, 520);
+    v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,0.6)');
+    b.fillStyle = v; b.fillRect(0, 0, W, H);
+  })();
+
+  // ====== 게임 상태 ======
+  let state = 'title';   // title | play | fail | success
+  let boxes = [];        // boxes[1..boxCount] = 'L' | 'R'
+  let cur = 0;           // 플레이어 논리 위치(칸)
+  let side = 'C';        // C | L | R
+  let visCur = 0, visLat = 0;
+  let startTime = 0, elapsed = 0;
+  let stateTime = 0;     // 현재 상태 진입 시각
+  let turnT = 0;         // 대상 뒤돌기 0→1
+  let lungeT = 0;        // 암살 돌진 0→1
+  let lastNow = performance.now();
+
+  function genLevel() {
+    boxes = [null];
+    boxCount = BASE_BOXES + BOX_STEP * (stage - 1);
+    for (let i = 1; i <= boxCount; i++) boxes.push(Math.random() < 0.5 ? 'L' : 'R');
+  }
+
+  function startGame() {
+    genLevel();
+    cur = 0; side = 'C'; visCur = 0; visLat = 0;
+    turnT = 0; lungeT = 0; elapsed = 0;
+    startTime = performance.now();
+    stageEl.textContent = `STAGE ${stage} / ${MAX_STAGE}`;
+    setState('play');
+  }
+
+  function setState(s) {
+    state = s;
+    stateTime = performance.now();
+    titleEl.classList.toggle('show', s === 'title');
+    failEl.classList.toggle('show', s === 'fail');
+    successEl.classList.toggle('show', s === 'success');
+    if (s === 'title') { timerEl.textContent = (0).toFixed(3); progressEl.textContent = ''; stageEl.textContent = ''; }
+  }
+
+  function fail() {
+    side = 'C';
+    setState('fail');
+  }
+
+  function success() {
+    elapsed = (performance.now() - startTime) / 1000;
+    timerEl.textContent = elapsed.toFixed(3);
+    progressEl.textContent = `${cur} / ${boxCount}`;
+    totalTime += elapsed;
+    const last = stage >= MAX_STAGE;
+    clearStageEl.textContent = `STAGE ${stage}`;
+    okTextEl.textContent = last ? 'ALL CLEAR' : 'MISSION SUCCESS';
+    clearTimeEl.textContent = `CLEAR TIME ${elapsed.toFixed(3)}s`;
+    totalTimeEl.textContent = `TOTAL ${totalTime.toFixed(3)}s`;
+    if (last) showRanking(addRecord(totalTime)); else rankingEl.classList.remove('show');
+    successPromptEl.innerHTML = last
+      ? `처음부터 ${KEY('SPACE')} &nbsp; 타이틀로 ${KEY('ENTER')}`
+      : `다음 스테이지 ${KEY('SPACE')} &nbsp; 타이틀로 ${KEY('ENTER')}`;
+    setState('success');
+  }
+
+  function tryMove(dir) {
+    const next = cur + 1;
+    if (next <= boxCount && boxes[next] === dir) {
+      cur = next; side = dir;
+    } else {
+      fail();
+    }
+  }
+
+  function tryAssassinate() {
+    if (cur === boxCount) success();
+    else fail();
+  }
+
+  window.addEventListener('keydown', e => {
+    const k = e.code;
+    if (['ArrowLeft', 'ArrowRight', 'Space', 'Enter', 'ArrowUp', 'ArrowDown'].includes(k)) e.preventDefault();
+    if (e.repeat) return;
+
+    if (state === 'title') {
+      if (k === 'Enter' || k === 'Space') { stage = 1; totalTime = 0; startGame(); }
+    } else if (state === 'play') {
+      if (k === 'ArrowLeft') tryMove('L');
+      else if (k === 'ArrowRight') tryMove('R');
+      else if (k === 'Space') tryAssassinate();
+    } else if (state === 'fail' || state === 'success') {
+      if (performance.now() - stateTime < 250) return; // 연타 오입력 방지
+      if (k === 'Space') {
+        if (state === 'success') {
+          if (stage >= MAX_STAGE) { stage = 1; totalTime = 0; }
+          else stage++;
+        }
+        startGame(); // 실패 시 같은 스테이지 재도전
+      } else if (k === 'Enter') setState('title');
+    }
+  });
+
+  // ====== 그리기 도우미 ======
+  function rrect(x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y); ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r); ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h); ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y); ctx.closePath();
+  }
+
+  function shadow(x, y, w) {
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    ctx.beginPath(); ctx.ellipse(x, y, w, w * 0.25, 0, 0, Math.PI * 2); ctx.fill();
+  }
+
+  function drawBox(lat, z) {
+    const s = sc(z), x = projX(lat, z), y = projY(z);
+    const w = 130 * s, h = 105 * s, top = 26 * s;
+    shadow(x, y, w * 0.6);
+    // 윗면
+    ctx.fillStyle = '#b48a55';
+    ctx.beginPath();
+    ctx.moveTo(x - w / 2, y - h); ctx.lineTo(x + w / 2, y - h);
+    ctx.lineTo(x + w / 2 - 8 * s, y - h - top); ctx.lineTo(x - w / 2 + 8 * s, y - h - top);
+    ctx.closePath(); ctx.fill();
+    // 앞면
+    ctx.fillStyle = '#8a6438';
+    ctx.fillRect(x - w / 2, y - h, w, h);
+    ctx.strokeStyle = '#5b3f20'; ctx.lineWidth = Math.max(1, 4 * s);
+    ctx.strokeRect(x - w / 2, y - h, w, h);
+    ctx.beginPath();
+    ctx.moveTo(x - w / 2, y - h); ctx.lineTo(x + w / 2, y);
+    ctx.moveTo(x + w / 2, y - h); ctx.lineTo(x - w / 2, y);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    ctx.fillRect(x - w / 2, y - h, w, h * 0.18);
+  }
+
+  // 사람 그리기 (뒷모습/앞모습)
+  function drawPerson(x, y, s, o) {
+    const crouch = o.crouch || 0;      // 0~1
+    const fall = o.fall || 0;          // 쓰러짐 각도
+    const flip = o.flipX == null ? 1 : o.flipX;
+    const hgt = (175 - 55 * crouch) * s;
+    shadow(x, y, 42 * s);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(fall);
+    ctx.scale(flip, 1);
+    ctx.translate((o.lean || 0) * s, 0);
+
+    const legH = hgt * 0.38, bodyH = hgt * 0.38, headR = hgt * 0.13;
+    const bw = 58 * s;
+    // 다리
+    ctx.fillStyle = o.pants;
+    if (crouch > 0.5) {
+      rrect(-bw / 2, -legH, bw * 0.45, legH, 4 * s); ctx.fill();
+      rrect(bw * 0.05, -legH * 0.8, bw * 0.45, legH * 0.8, 4 * s); ctx.fill();
+    } else {
+      rrect(-bw * 0.42, -legH, bw * 0.36, legH, 4 * s); ctx.fill();
+      rrect(bw * 0.06, -legH, bw * 0.36, legH, 4 * s); ctx.fill();
+    }
+    // 몸통
+    const by = -legH - bodyH;
+    ctx.fillStyle = o.body;
+    rrect(-bw / 2, by, bw, bodyH + 6 * s, 12 * s); ctx.fill();
+    // 팔
+    ctx.fillStyle = o.arm || o.body;
+    const armUp = o.armsUp ? -bodyH * 0.6 : 0;
+    rrect(-bw / 2 - 12 * s, by + 6 * s + armUp, 13 * s, bodyH * 0.85, 6 * s); ctx.fill();
+    rrect(bw / 2 - 1 * s, by + 6 * s + armUp, 13 * s, bodyH * 0.85, 6 * s); ctx.fill();
+    if (o.knife) {
+      ctx.fillStyle = '#ddd';
+      ctx.beginPath();
+      ctx.moveTo(bw / 2 + 6 * s, by + 6 * s + armUp);
+      ctx.lineTo(bw / 2 + 2 * s, by - 26 * s + armUp);
+      ctx.lineTo(bw / 2 + 10 * s, by + 6 * s + armUp);
+      ctx.fill();
+    }
+    // 머리
+    const hy = by - headR * 0.85;
+    ctx.fillStyle = o.skin;
+    ctx.beginPath(); ctx.arc(0, hy, headR, 0, Math.PI * 2); ctx.fill();
+    if (o.face) {
+      // 앞모습: 머리카락 + 얼굴
+      ctx.fillStyle = o.hair;
+      ctx.beginPath(); ctx.arc(0, hy - headR * 0.25, headR, Math.PI, 0); ctx.fill();
+      ctx.fillStyle = '#111';
+      ctx.beginPath();
+      ctx.arc(-headR * 0.38, hy + headR * 0.1, headR * 0.13, 0, Math.PI * 2);
+      ctx.arc(headR * 0.38, hy + headR * 0.1, headR * 0.13, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#111'; ctx.lineWidth = Math.max(1.5, 3 * s);
+      ctx.beginPath(); // 화난 눈썹
+      ctx.moveTo(-headR * 0.65, hy - headR * 0.2); ctx.lineTo(-headR * 0.15, hy - headR * 0.05);
+      ctx.moveTo(headR * 0.65, hy - headR * 0.2); ctx.lineTo(headR * 0.15, hy - headR * 0.05);
+      ctx.stroke();
+      ctx.fillStyle = '#5a0f0f';
+      ctx.beginPath(); ctx.ellipse(0, hy + headR * 0.55, headR * 0.25, headR * 0.18, 0, 0, Math.PI * 2); ctx.fill();
+    } else {
+      // 뒷모습: 머리카락/후드
+      ctx.fillStyle = o.hair;
+      ctx.beginPath(); ctx.arc(0, hy, headR * 1.02, Math.PI * 0.95, Math.PI * 2.05); ctx.fill();
+      ctx.beginPath(); ctx.arc(0, hy + headR * 0.1, headR * 0.98, 0, Math.PI); ctx.fill();
+    }
+    ctx.restore();
+    return { headX: x, headY: y + (hy - headR) };
+  }
+
+  function bubble(x, y, text, s) {
+    const fs = Math.max(16, 30 * s);
+    ctx.font = `900 ${fs}px "Malgun Gothic", "Apple SD Gothic Neo", sans-serif`;
+    const tw = ctx.measureText(text).width;
+    const w = tw + 28, h = fs + 20;
+    const bx = Math.min(Math.max(x - w / 2, 8), W - w - 8), by = y - h - 16;
+    ctx.fillStyle = '#fff';
+    rrect(bx, by, w, h, 10); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(x - 8, by + h); ctx.lineTo(x + 8, by + h); ctx.lineTo(x, by + h + 14); ctx.fill();
+    ctx.fillStyle = '#d00';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(text, bx + w / 2, by + h / 2 + 1);
+  }
+
+  // ====== 메인 루프 ======
+  function frame(now) {
+    const dt = Math.min(0.05, (now - lastNow) / 1000);
+    lastNow = now;
+    const t = (now - stateTime) / 1000;
+
+    // 타이머
+    if (state === 'play') {
+      elapsed = (now - startTime) / 1000;
+      timerEl.textContent = elapsed.toFixed(3);
+      progressEl.textContent = `${cur} / ${boxCount}`;
+    }
+
+    // 보간
+    const ease = 1 - Math.exp(-dt * 16);
+    visCur += (cur - visCur) * ease;
+    const targetLat = side === 'L' ? -HIDE_LANE : side === 'R' ? HIDE_LANE : 0;
+    visLat += (targetLat - visLat) * (1 - Math.exp(-dt * (state === 'fail' ? 10 : 18)));
+    if (state === 'fail') turnT = Math.min(1, turnT + dt * 5);
+    if (state === 'success') lungeT = Math.min(1, lungeT + dt * 3.2);
+
+    // ===== 그리기 =====
+    ctx.drawImage(bg, 0, 0);
+
+    const drawList = [];
+    if (state !== 'title') {
+      // 박스
+      const rEnd = Math.min(boxCount, Math.ceil(visCur) + 45);
+      for (let r = Math.max(1, Math.floor(visCur) - 1); r <= rEnd; r++) {
+        const z = r - visCur + BOX_AHEAD;
+        if (z < -0.95) continue;
+        const lat = boxes[r] === 'L' ? -LANE : LANE;
+        drawList.push({ z, draw: () => drawBox(lat, z) });
+      }
+    }
+
+    // 암살 대상
+    const targetRow = boxCount + 1;
+    const tz = (state === 'title' ? 6 : targetRow - visCur) + 0.2;
+    drawList.push({
+      z: tz,
+      draw: () => {
+        const s = sc(tz);
+        const turned = turnT > 0.5;
+        const squash = state === 'fail' ? Math.abs(Math.cos(turnT * Math.PI)) * 0.9 + 0.1 : 1;
+        const fall = state === 'success' ? Math.max(0, (lungeT - 0.45) / 0.55) * 1.45 : 0;
+        const h = drawPerson(projX(0, tz), projY(tz), s, {
+          body: '#5a1820', arm: '#4a121a', pants: '#1a1a22', skin: '#e0b896', hair: '#222',
+          face: turned, flipX: squash, fall
+        });
+        if (state === 'fail' && turnT >= 1) bubble(h.headX, h.headY, '누구냐!', s * 1.4);
+      }
+    });
+
+    // 플레이어
+    let pz = 0;
+    if (state === 'success') {
+      const p = Math.min(1, lungeT / 0.45);
+      pz = (tz - 0.55) * (1 - Math.pow(1 - p, 3));
+    }
+    drawList.push({
+      z: pz - 0.01,
+      draw: () => {
+        const s = sc(pz);
+        const hidden = state === 'play' && side !== 'C';
+        let lat = visLat, lean = 0;
+        if (state === 'fail') lat += Math.sin(t * 40) * 0.02 * Math.max(0, 1 - t * 0.6);
+        if (hidden) lean = side === 'L' ? 6 : -6;
+        if (state === 'success') lat *= (1 - Math.min(1, lungeT * 2));
+        const x = projX(lat, pz), y = projY(pz);
+        const h = drawPerson(x, y, s, {
+          body: '#23262e', arm: '#1b1d24', pants: '#15161b', skin: '#c9a07e', hair: '#0e0f13',
+          crouch: hidden ? 1 : (state === 'play' && visCur < 0.02 ? 0 : (state === 'play' ? 0.6 : 0)),
+          lean, armsUp: state === 'fail' || (state === 'success' && lungeT < 0.6), knife: state === 'success' || state === 'play'
+        });
+        if (state === 'fail') {
+          // 당황 표시
+          ctx.fillStyle = '#ffd84a';
+          ctx.font = `900 ${44 * s}px sans-serif`;
+          ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+          ctx.fillText('!?', h.headX + 34 * s, h.headY - 4 * s);
+          ctx.fillStyle = '#8ad0ff';
+          const dy = (t * 60) % 30;
+          ctx.beginPath(); ctx.ellipse(h.headX - 30 * s, h.headY + 18 * s + dy * s, 4 * s, 7 * s, 0, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+    });
+
+    drawList.sort((a, b) => b.z - a.z).forEach(d => d.draw());
+
+    // 성공 플래시
+    if (state === 'success' && lungeT > 0.45 && lungeT < 0.7) {
+      ctx.fillStyle = `rgba(255,255,255,${(0.7 - lungeT) * 2})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+    // 실패 붉은 톤
+    if (state === 'fail') {
+      ctx.fillStyle = `rgba(160,0,0,${0.12 + 0.06 * Math.sin(t * 6)})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    requestAnimationFrame(frame);
+  }
+
+  setState('title');
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
