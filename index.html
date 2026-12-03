@@ -295,72 +295,174 @@
   bg.width = W; bg.height = H;
   (function drawBackground() {
     const b = bg.getContext('2d');
-    // 천장/먼 벽
-    const sky = b.createLinearGradient(0, 0, 0, VPY + 40);
-    sky.addColorStop(0, '#101018'); sky.addColorStop(1, '#1c1c26');
+    // ---- 하늘 층: 밤하늘, 별, 수평선 빛, 보름달 ----
+    const sky = b.createLinearGradient(0, 0, 0, VPY);
+    sky.addColorStop(0, '#03061a'); sky.addColorStop(1, '#16224a');
     b.fillStyle = sky; b.fillRect(0, 0, W, H);
-
-    const zFar = 40;
-    const farY = projY(zFar), farL = projX(-1, zFar), farR = projX(1, zFar);
-    const nearY = GROUND, nearL = VPX - HALF, nearR = VPX + HALF;
-
-    // 바닥
-    const fl = b.createLinearGradient(0, farY, 0, H);
-    fl.addColorStop(0, '#15151b'); fl.addColorStop(1, '#3a3640');
-    b.fillStyle = fl;
-    b.beginPath(); b.moveTo(farL, farY); b.lineTo(farR, farY);
-    b.lineTo(nearR, nearY); b.lineTo(nearL, nearY); b.closePath(); b.fill();
-
-    // 좌/우 벽
-    const wallH = 1.4; // 복도 반폭 대비 벽 높이
-    const topY = z => projY(z) - wallH * HALF * sc(z);
-    function wall(side) {
-      const g = b.createLinearGradient(side < 0 ? 0 : W, 0, VPX, 0);
-      g.addColorStop(0, '#2a2630'); g.addColorStop(1, '#121218');
-      b.fillStyle = g;
-      b.beginPath();
-      b.moveTo(projX(side, zFar), farY);
-      b.lineTo(projX(side, zFar), topY(zFar));
-      b.lineTo(side < 0 ? -200 : W + 200, topY(-1.05));
-      b.lineTo(side < 0 ? -200 : W + 200, H);
-      b.lineTo(projX(side, -0.9), H);
-      b.closePath(); b.fill();
+    for (let i = 0; i < 110; i++) {
+      const x = Math.random() * W, y = Math.random() * (VPY - 12);
+      const r = Math.random() < 0.85 ? 0.7 : 1.3;
+      b.fillStyle = `rgba(255,255,240,${0.35 + Math.random() * 0.6})`;
+      b.beginPath(); b.arc(x, y, r, 0, Math.PI * 2); b.fill();
     }
-    wall(-1); wall(1);
+    // 수평선 근처 하늘이 살짝 밝아짐
+    const hz = b.createLinearGradient(0, VPY - 50, 0, VPY);
+    hz.addColorStop(0, 'rgba(90,120,185,0)'); hz.addColorStop(1, 'rgba(90,120,185,0.35)');
+    b.fillStyle = hz; b.fillRect(0, VPY - 50, W, 50);
 
-    // 먼 끝 문
-    b.fillStyle = '#0a0a0e';
-    const dw = (farR - farL) * 0.5;
-    b.fillRect(VPX - dw / 2, farY - dw * 1.4, dw, dw * 1.4);
+    const mx = 375, my = 92, mr = 30;
+    const glow = b.createRadialGradient(mx, my, mr * 0.8, mx, my, mr * 2.6);
+    glow.addColorStop(0, 'rgba(255,248,215,0.35)'); glow.addColorStop(1, 'rgba(255,248,215,0)');
+    b.fillStyle = glow; b.beginPath(); b.arc(mx, my, mr * 2.6, 0, Math.PI * 2); b.fill();
+    const moon = b.createRadialGradient(mx - mr * 0.3, my - mr * 0.3, mr * 0.1, mx, my, mr);
+    moon.addColorStop(0, '#fffdf0'); moon.addColorStop(1, '#e6dcb8');
+    b.fillStyle = moon; b.beginPath(); b.arc(mx, my, mr, 0, Math.PI * 2); b.fill();
+    b.fillStyle = 'rgba(150,140,110,0.22)'; // 달 표면 무늬
+    for (const [dx, dy, cr] of [[-9, -6, 7], [8, 9, 5], [10, -10, 4], [-5, 12, 4], [-14, 6, 3]]) {
+      b.beginPath(); b.arc(mx + dx, my + dy, cr, 0, Math.PI * 2); b.fill();
+    }
 
-    // 바닥 타일 (가로선)
-    b.strokeStyle = 'rgba(255,255,255,0.05)'; b.lineWidth = 1;
-    for (let z = -0.5; z < zFar; z += 0.5) {
-      const y = projY(z);
-      b.beginPath(); b.moveTo(projX(-1, z), y); b.lineTo(projX(1, z), y); b.stroke();
+  })();
+
+  // ====== 지상 배경 (매 프레임, 플레이어 전진만큼 뒤로 스크롤) ======
+  // 먼 땅·골목 건물·벽·바닥을 투명 캔버스 fg에 그린 뒤 비네트를 이 층에만 입혀 하늘 위에 합성
+  const fg = document.createElement('canvas');
+  fg.width = W; fg.height = H;
+  const f = fg.getContext('2d');
+  const zFar = 40;                     // 통로(벽·바닥)가 보이는 끝 거리
+  const farY = projY(zFar), farL = projX(-1, zFar), farR = projX(1, zFar);
+  const nearY = GROUND, nearL = VPX - HALF, nearR = VPX + HALF;
+  const wallH = 1.4;                   // 복도 반폭 대비 벽 높이
+  const topY = z => projY(z) - wallH * HALF * sc(z);
+  const edgeAtH = s => VPX + s * HALF * (H - VPY) / (GROUND - VPY);
+  const OUT = 6;                       // 건물 바깥쪽 끝 (화면 밖)
+  const BLD_FADE = 8;                  // 먼 건물이 나타날 때 서서히 보이는 거리
+
+  const landG = f.createLinearGradient(0, VPY, 0, farY + 20);
+  landG.addColorStop(0, '#1a2033'); landG.addColorStop(1, '#0b0d15');
+  const wallG = {};
+  for (const s of [-1, 1]) {
+    const g = f.createLinearGradient(s < 0 ? 0 : W, 0, VPX, 0);
+    g.addColorStop(0, '#2a2630'); g.addColorStop(1, '#121218');
+    wallG[s] = g;
+  }
+  const floorG = f.createLinearGradient(0, farY, 0, H);
+  floorG.addColorStop(0, '#15151b'); floorG.addColorStop(1, '#3a3640');
+  const vignetteG = f.createRadialGradient(VPX, H * 0.55, 150, VPX, H * 0.55, 520);
+  vignetteG.addColorStop(0, 'rgba(0,0,0,0)'); vignetteG.addColorStop(1, 'rgba(0,0,0,0.6)');
+
+  // 벽 너머 골목 건물 (월드 좌표 z, 높이·깊이 제각각). 판마다 새로 배치.
+  let blds = [];
+  function genBuildings(len) {
+    blds = [];
+    for (const s of [-1, 1]) {
+      let z = -0.6;
+      while (z < len) {
+        if (Math.random() < 0.15) { z += 0.6 + Math.random(); continue; } // 건물 사이 틈
+        const depth = 1.5 + Math.random() * 3;
+        blds.push({
+          s, z1: z, z2: z + depth,
+          L: 1.08 + Math.random() * 0.5,      // 복도 쪽 면의 위치 (벽 = 1)
+          h: 1.8 + Math.random() * 1.4,       // 높이 (벽 = 1.4)
+          l: 8 + Math.random() * 6,           // 밝기 %
+          annex: Math.random() < 0.3, antenna: Math.random() < 0.25,
+        });
+        z += depth;
+      }
+    }
+    blds.sort((a, c) => c.z1 - a.z1); // 먼 것부터 그림
+  }
+
+  function drawBuilding(d, z1, z2, alpha) {
+    const { s, L, h, l } = d;
+    const top = (z, hh = h) => projY(z) - hh * HALF * sc(z);
+    const X = (lat, z) => projX(s * lat, z);
+    f.globalAlpha = alpha;
+    // 지붕
+    f.fillStyle = `hsl(225,22%,${l + 4}%)`;
+    f.beginPath();
+    f.moveTo(X(L, z1), top(z1)); f.lineTo(X(L, z2), top(z2));
+    f.lineTo(X(OUT, z2), top(z2)); f.lineTo(X(OUT, z1), top(z1));
+    f.closePath(); f.fill();
+    // 복도 쪽 옆면
+    f.fillStyle = `hsl(225,24%,${l + 2}%)`;
+    f.beginPath();
+    f.moveTo(X(L, z1), projY(z1)); f.lineTo(X(L, z2), projY(z2));
+    f.lineTo(X(L, z2), top(z2)); f.lineTo(X(L, z1), top(z1));
+    f.closePath(); f.fill();
+    // 정면 (플레이어 쪽)
+    f.fillStyle = `hsl(225,24%,${l}%)`;
+    const xa = X(L, z1), xb = X(OUT, z1);
+    f.fillRect(Math.min(xa, xb), top(z1), Math.abs(xb - xa), projY(z1) - top(z1));
+    // 옥상 구조물 / 안테나
+    if (d.annex) {
+      const xa2 = X(L + 0.5, z1), xb2 = X(L + 1.5, z1);
+      f.fillRect(Math.min(xa2, xb2), top(z1, h + 0.45), Math.abs(xb2 - xa2), top(z1) - top(z1, h + 0.45) + 1);
+    }
+    if (d.antenna) {
+      f.strokeStyle = f.fillStyle; f.lineWidth = Math.max(1, 3 * sc(z1));
+      const ax = X(L + 0.3, z1);
+      f.beginPath(); f.moveTo(ax, top(z1)); f.lineTo(ax, top(z1, h + 0.7)); f.stroke();
+    }
+    f.globalAlpha = 1;
+  }
+
+  function drawGround(off) {
+    f.clearRect(0, 0, W, H);
+    // 통로 끝 너머의 땅과 수평선
+    f.fillStyle = landG; f.fillRect(0, VPY, W, H - VPY);
+    f.fillStyle = 'rgba(160,185,235,0.45)';
+    f.fillRect(0, VPY - 0.5, W, 1.2);
+
+    // 골목 건물
+    for (const d of blds) {
+      const z1 = d.z1 - off, z2 = d.z2 - off;
+      if (z2 < -0.95 || z1 > zFar) continue;
+      const alpha = Math.min(1, (zFar - z1) / BLD_FADE);
+      drawBuilding(d, Math.max(z1, -0.95), z2, alpha);
+    }
+
+    // 좌/우 벽 (아랫변이 바닥 가장자리와 같은 선 → 틈 없음)
+    for (const s of [-1, 1]) {
+      f.fillStyle = wallG[s];
+      f.beginPath();
+      f.moveTo(projX(s, zFar), farY);
+      f.lineTo(projX(s, zFar), topY(zFar));
+      f.lineTo(s < 0 ? -200 : W + 200, topY(-1.05));
+      f.lineTo(s < 0 ? -200 : W + 200, H);
+      f.lineTo(edgeAtH(s), H);
+      f.closePath(); f.fill();
+    }
+    // 벽 이음매 (2칸마다) — 스크롤이 보이도록
+    f.strokeStyle = 'rgba(0,0,0,0.35)'; f.lineWidth = 1.5;
+    for (let wz = Math.ceil((off - 0.9) / 2) * 2; wz - off < zFar; wz += 2) {
+      const z = wz - off;
+      for (const s of [-1, 1]) {
+        f.beginPath(); f.moveTo(projX(s, z), projY(z)); f.lineTo(projX(s, z), topY(z)); f.stroke();
+      }
+    }
+
+    // 바닥 (벽 다음에 그려 경계선 안티앨리어싱이 하늘색으로 비치지 않게)
+    f.fillStyle = floorG;
+    f.beginPath(); f.moveTo(farL, farY); f.lineTo(farR, farY);
+    f.lineTo(nearR, nearY); f.lineTo(nearL, nearY); f.closePath(); f.fill();
+
+    // 바닥 타일 (가로선, 0.5칸 간격으로 스크롤)
+    f.strokeStyle = 'rgba(255,255,255,0.05)'; f.lineWidth = 1;
+    for (let wz = Math.ceil((off - 0.9) * 2) / 2; wz - off < zFar; wz += 0.5) {
+      const z = wz - off, y = projY(z);
+      f.beginPath(); f.moveTo(projX(-1, z), y); f.lineTo(projX(1, z), y); f.stroke();
     }
     // 바닥 세로선
     for (let l = -1; l <= 1.001; l += 0.25) {
-      b.beginPath(); b.moveTo(projX(l, zFar), farY); b.lineTo(projX(l, -0.9), projY(-0.9)); b.stroke();
+      f.beginPath(); f.moveTo(projX(l, zFar), farY); f.lineTo(projX(l, -0.9), projY(-0.9)); f.stroke();
     }
-    // 벽 조명
-    for (let z = 1; z < 20; z += 3) {
-      const s = sc(z);
-      for (const side of [-1, 1]) {
-        const x = projX(side * 1.0, z), y = topY(z) + 30 * s;
-        const r = 70 * s;
-        const lg = b.createRadialGradient(x, y, 0, x, y, r);
-        lg.addColorStop(0, 'rgba(255,200,120,0.25)'); lg.addColorStop(1, 'rgba(255,200,120,0)');
-        b.fillStyle = lg; b.beginPath(); b.arc(x, y, r, 0, Math.PI * 2); b.fill();
-        b.fillStyle = 'rgba(255,210,140,0.8)';
-        b.fillRect(x - 6 * s - (side > 0 ? 4 * s : 0), y - 3 * s, 10 * s, 6 * s);
-      }
-    }
-    // 비네트
-    const v = b.createRadialGradient(VPX, H * 0.55, 150, VPX, H * 0.55, 520);
-    v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,0.6)');
-    b.fillStyle = v; b.fillRect(0, 0, W, H);
-  })();
+    // 비네트 (지상 층에만)
+    f.globalCompositeOperation = 'source-atop';
+    f.fillStyle = vignetteG; f.fillRect(0, 0, W, H);
+    f.globalCompositeOperation = 'source-over';
+  }
+  genBuildings(zFar + 10);
 
   // ====== 게임 상태 ======
   let state = 'title';   // title | play | fail | success
@@ -378,6 +480,7 @@
     boxes = [null];
     boxCount = BASE_BOXES + BOX_STEP * (stage - 1);
     for (let i = 1; i <= boxCount; i++) boxes.push(Math.random() < 0.5 ? 'L' : 'R');
+    genBuildings(boxCount + zFar + 5);
   }
 
   function startGame() {
@@ -606,7 +709,9 @@
     if (state === 'success') lungeT = Math.min(1, lungeT + dt * 3.2);
 
     // ===== 그리기 =====
-    ctx.drawImage(bg, 0, 0);
+    ctx.drawImage(bg, 0, 0);       // 하늘 (고정)
+    drawGround(visCur);            // 건물·벽·바닥 (전진만큼 스크롤)
+    ctx.drawImage(fg, 0, 0);
 
     const drawList = [];
     if (state !== 'title') {
