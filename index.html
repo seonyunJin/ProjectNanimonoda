@@ -471,6 +471,7 @@
   let side = 'C';        // C | L | R
   let visCur = 0, visLat = 0;
   let startTime = 0, elapsed = 0;
+  let stageAccum = 0;    // 이번 스테이지에서 실패한 시도들의 시간 합 (클리어 타임에 포함)
   let stateTime = 0;     // 현재 상태 진입 시각
   let turnT = 0;         // 대상 뒤돌기 0→1
   let lungeT = 0;        // 암살 돌진 0→1
@@ -502,19 +503,24 @@
   }
 
   function fail() {
+    elapsed = (performance.now() - startTime) / 1000;
+    stageAccum += elapsed;            // 실패한 시간도 이 스테이지 클리어 타임에 누적
+    timerEl.textContent = elapsed.toFixed(3);
     side = 'C';
     setState('fail');
   }
 
   function success() {
     elapsed = (performance.now() - startTime) / 1000;
+    const clear = stageAccum + elapsed; // 실패한 시도 + 성공한 시도
+    stageAccum = 0;
     timerEl.textContent = elapsed.toFixed(3);
     progressEl.textContent = `${cur} / ${boxCount}`;
-    totalTime += elapsed;
+    totalTime += clear;
     const last = stage >= MAX_STAGE;
     clearStageEl.textContent = `STAGE ${stage}`;
     okTextEl.textContent = last ? 'ALL CLEAR' : 'MISSION SUCCESS';
-    clearTimeEl.textContent = `CLEAR TIME ${elapsed.toFixed(3)}s`;
+    clearTimeEl.textContent = `CLEAR TIME ${clear.toFixed(3)}s`;
     totalTimeEl.textContent = `TOTAL ${totalTime.toFixed(3)}s`;
     rankingEl.classList.remove('show');
     entryEl.classList.remove('show');
@@ -546,7 +552,7 @@
 
     if (state === 'title') {
       if (k === 'Enter' || k === 'Space') {
-        stage = 1; totalTime = 0; startGame();
+        stage = 1; totalTime = 0; stageAccum = 0; startGame();
         rankRequest('GET').catch(() => {}); // 잠든 서버를 미리 깨워 둠
       }
     } else if (state === 'play') {
@@ -696,7 +702,7 @@
     // 타이머
     if (state === 'play') {
       elapsed = (now - startTime) / 1000;
-      timerEl.textContent = elapsed.toFixed(3);
+      timerEl.textContent = elapsed.toFixed(3); // 이번 시도 시간 (재도전 시 0부터)
       progressEl.textContent = `${cur} / ${boxCount}`;
     }
 
