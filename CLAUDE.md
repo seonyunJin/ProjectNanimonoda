@@ -31,7 +31,7 @@
 - 상단 타이머는 경과 시간(스톱워치), 0.001초 단위. 제한 시간 없음.
 - 스테이지 클리어: MISSION SUCCESS + 해당 스테이지 CLEAR TIME + 누적 TOTAL.
 - 5스테이지 클리어: ALL CLEAR + TOTAL로 랭킹 등록.
-- 랭킹: 이 브라우저의 플레이 기록, TOTAL 오름차순 최대 10위. `localStorage` 키 `corridorAssassin.ranking`, 항목 `{time, date, id}`. 이번 기록은 노란색 강조, 10위 밖이면 안내 문구. 이름 입력 없음.
+- 랭킹: 온라인 공유 랭킹(`server.js`), TOTAL 오름차순 최대 10위. ALL CLEAR 시 서버에서 순위를 받아 10위 안이면 이니셜 3자리(A~Z, `e.code` 기준) 입력 → ENTER로 등록. 10위 밖이면 입력 없이 랭킹 + 안내 문구. 이번 기록은 노란색 강조. 서버 연결 실패 시 "랭킹 서버에 연결할 수 없습니다".
 
 ### 화면 구성
 - 배경(복도, 원근)은 고정. 플레이어는 화면 하단에 고정되어 있고, 전진할 때 박스·대상이 다가오는 방식으로 움직임을 표현.
@@ -44,7 +44,12 @@
 - 정적 배경: 오프스크린 캔버스 `bg`에 한 번만 그림.
 - 상태: `state` = `title | play | fail | success`, `setState()`가 오버레이 표시 전환.
 - 게임 로직: `genLevel()`, `startGame()`, `tryMove(dir)`, `tryAssassinate()`, `fail()`, `success()`.
-- 랭킹: `loadRanking()`, `addRecord(time)`, `showRanking()`.
+- 랭킹: `RANK_API`(`api/ranking`, 상대경로), `rankRequest()`, `finishRun(time)` → `renderEntry()`/`entryKey()`/`submitInitials()` → `showRanking(top, rank)`, `rankDone()`. `rankMode`가 비어 있지 않으면 결과 화면 키 입력은 랭킹이 가져감. 타이틀에서 시작할 때 GET으로 서버를 미리 깨움.
+
+## 랭킹 서버 (`server.js`, `package.json`)
+- Node 18+, 외부 프레임워크 없음. `/`에서 `index.html` 제공, `GET /api/ranking` → `{top}`, `POST /api/ranking {initials, time}` → `{top, rank}` (rank 0 = 10위 밖). 서버에서 이니셜 `^[A-Z]{3}$`, 시간 0~86400초 검증. 상위 10개만 보관.
+- 저장소: `DATABASE_URL` 있으면 PostgreSQL(`pg`, 테이블 자동 생성), 없으면 `ranking.json` 파일(Render 무료 서버에선 재시작 시 사라짐).
+- 게임 로직·화면은 계속 `index.html` 한 파일에 둔다. 서버 파일은 랭킹 API용.
 - 그리기: `drawBox()`, `drawPerson()`(뒷모습/앞모습, 웅크림·쓰러짐 옵션), `bubble()`. 메인 루프 `frame()`에서 z 내림차순으로 정렬해 그림. 화면에 보이는 범위의 박스만 그림.
 - 키 입력: `keydown` 하나에서 상태별 분기, `e.repeat` 무시, 결과 화면 진입 후 250ms 입력 무시.
 
@@ -55,6 +60,8 @@
 4. 타이틀 배경 일러스트(박스 뒤 암살자 구도)를 시도했다가 사용자 요청으로 되돌림. 타이틀 안내는 조작키만 남김.
 5. 실패 시 부연 설명 문구 전부 제거.
 6. 최대 5스테이지로 축소, 5스테이지 클리어 시 TOTAL 랭킹(최대 10위) 추가.
+7. 타이틀 로고를 "Hitman : Who's there"로 변경 (`<title>`은 그대로).
+8. 랭킹을 `localStorage`에서 온라인 서버(`server.js`)로 전환, 10위 안이면 이니셜 3자리 입력.
 
 ## 테스트 팁
 - 파일을 브라우저로 직접 열면 실행된다.

@@ -79,16 +79,28 @@
     text-shadow: 0 4px 0 #6a4b00, 0 0 24px rgba(255,210,60,.6);
   }
   .stageTag { font-size: 18px; letter-spacing: 6px; color: #ccd; margin-bottom: 6px; }
-  #ranking { display: none; margin-top: 16px; width: 300px; }
+  #ranking { display: none; margin-top: 16px; width: 340px; }
   #ranking.show { display: block; }
   #ranking h2 { font-size: 16px; letter-spacing: 6px; color: #ccd; margin-bottom: 6px; }
   #ranking table { width: 100%; border-collapse: collapse; font-family: "Consolas", monospace; font-size: 15px; }
-  #ranking td { padding: 3px 8px; border-bottom: 1px solid rgba(255,255,255,.08); }
+  #ranking td { padding: 1px 8px; border-bottom: 1px solid rgba(255,255,255,.08); white-space: nowrap; }
   #ranking td:first-child { text-align: left; width: 48px; color: #aab; }
-  #ranking td:nth-child(2) { text-align: right; }
+  #ranking td:nth-child(2) { text-align: center; color: #fff; letter-spacing: 2px; }
+  #ranking td:nth-child(3) { text-align: right; }
   #ranking td:last-child { text-align: right; color: #889; font-size: 12px; }
   #ranking tr.me td { color: #ffd84a; background: rgba(255,216,74,.12); font-weight: 700; }
   #ranking .out { margin-top: 6px; font-size: 13px; color: #aab; }
+  #entry { display: none; margin-top: 18px; }
+  #entry.show { display: block; }
+  #entry .label { font-size: 16px; letter-spacing: 4px; color: #ffd84a; }
+  #entry .slots { margin-top: 10px; }
+  #entry .slot {
+    display: inline-block; width: 44px; margin: 0 6px; padding-bottom: 2px;
+    border-bottom: 3px solid #889; font-family: "Consolas", monospace;
+    font-size: 38px; font-weight: 700; line-height: 46px; color: #fff;
+  }
+  #entry .slot.cur { border-bottom-color: #ffd84a; }
+  #entry .msg { margin-top: 10px; font-size: 13px; color: #aab; min-height: 18px; }
   #totalTime { margin-top: 6px; font-family: "Consolas", monospace; font-size: 18px; color: #ffd84a; min-height: 22px; }
   #clearTime {
     margin-top: 12px; font-family: "Consolas", monospace; font-size: 24px; color: #fff;
@@ -125,6 +137,7 @@
     <div class="ok" id="okText">MISSION SUCCESS</div>
     <div id="clearTime">CLEAR TIME 0.000s</div>
     <div id="totalTime"></div>
+    <div id="entry"></div>
     <div id="ranking"></div>
     <div class="prompt" id="successPrompt"></div>
   </div>
@@ -137,7 +150,8 @@
   const BASE_BOXES = 16;      // 1스테이지 박스 개수
   const BOX_STEP = 8;         // 스테이지마다 추가되는 박스 수
   const MAX_STAGE = 5;
-  const RANK_KEY = 'corridorAssassin.ranking';
+  const RANK_API = 'api/ranking'; // 온라인 랭킹 서버 (server.js)
+  const RANK_TIMEOUT = 60000;     // 무료 호스팅 서버가 깨어나는 시간까지 기다림
   const RANK_MAX = 10;
   let stage = 1, boxCount = BASE_BOXES, totalTime = 0;
   const BOX_AHEAD = 0.35;     // 박스는 플레이어가 서는 칸보다 살짝 앞에 놓임
@@ -165,37 +179,104 @@
   const totalTimeEl = document.getElementById('totalTime');
   const successPromptEl = document.getElementById('successPrompt');
   const rankingEl = document.getElementById('ranking');
+  const entryEl = document.getElementById('entry');
 
-  // ====== 랭킹 (이 브라우저의 플레이 기록, 최대 10위) ======
-  let memRanking = []; // 저장소를 쓸 수 없는 환경용 (페이지를 닫기 전까지 유지)
-  function loadRanking() {
+  // ====== 온라인 랭킹 (서버 공유, 최대 10위) ======
+  let rankMode = '';     // '' | loading | entry | sending — 비어 있지 않으면 결과 화면 키 입력을 랭킹이 받음
+  let initials = '';
+  let runTime = 0;       // 등록할 TOTAL
+
+  async function rankRequest(method, body) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), RANK_TIMEOUT);
     try {
-      const list = JSON.parse(localStorage.getItem(RANK_KEY) || '[]');
-      if (Array.isArray(list)) memRanking = list;
-    } catch (e) {}
-    return memRanking.slice();
+      const res = await fetch(RANK_API, {
+        method, cache: 'no-store', signal: ctl.signal,
+        headers: body ? { 'Content-Type': 'application/json' } : undefined,
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return await res.json();
+    } finally { clearTimeout(timer); }
   }
-  function addRecord(time) {
-    const d = new Date();
+
+  function fmtDate(iso) {
+    const d = new Date(iso);
     const pad = n => String(n).padStart(2, '0');
-    const rec = { time, date: `${d.getFullYear()}.${pad(d.getMonth() + 1)}.${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`, id: Date.now() + Math.random() };
-    const list = loadRanking();
-    list.push(rec);
-    list.sort((a, b) => a.time - b.time);
-    const top = list.slice(0, RANK_MAX);
-    memRanking = top;
-    try { localStorage.setItem(RANK_KEY, JSON.stringify(top)); } catch (e) {}
-    return { top, rank: top.findIndex(r => r.id === rec.id) + 1 }; // 0 = 순위권 밖
+    return `${d.getFullYear()}.${pad(d.getMonth() + 1)}.${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
   }
-  function showRanking({ top, rank }) {
+  const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+
+  function showRanking(top, rank) {
     let html = '<h2>RANKING</h2><table>';
     top.forEach((r, i) => {
-      html += `<tr class="${i + 1 === rank ? 'me' : ''}"><td>${i + 1}위</td><td>${r.time.toFixed(3)}s</td><td>${r.date}</td></tr>`;
+      html += `<tr class="${i + 1 === rank ? 'me' : ''}"><td>${i + 1}위</td><td>${esc(r.initials)}</td><td>${r.time.toFixed(3)}s</td><td>${fmtDate(r.date)}</td></tr>`;
     });
     html += '</table>';
     if (!rank) html += '<div class="out">이번 기록은 10위 안에 들지 못했습니다</div>';
     rankingEl.innerHTML = html;
     rankingEl.classList.add('show');
+  }
+
+  function rankDone() {
+    rankMode = '';
+    entryEl.classList.remove('show');
+    stateTime = performance.now(); // 등록 직후 연타 오입력 방지
+    successPromptEl.innerHTML = `처음부터 ${KEY('SPACE')} &nbsp; 타이틀로 ${KEY('ENTER')}`;
+  }
+
+  function rankFail() {
+    rankingEl.innerHTML = '<div class="out">랭킹 서버에 연결할 수 없습니다</div>';
+    rankingEl.classList.add('show');
+    rankDone();
+  }
+
+  async function finishRun(time) {
+    runTime = time;
+    rankMode = 'loading';
+    successPromptEl.innerHTML = '';
+    rankingEl.innerHTML = '<div class="out">랭킹 불러오는 중…</div>';
+    rankingEl.classList.add('show');
+    let top;
+    try { top = (await rankRequest('GET')).top; } catch (e) { rankFail(); return; }
+    if (top.length < RANK_MAX || time < top[top.length - 1].time) {
+      rankMode = 'entry';
+      initials = '';
+      rankingEl.classList.remove('show');
+      renderEntry('');
+    } else {
+      showRanking(top, 0);
+      rankDone();
+    }
+  }
+
+  function renderEntry(msg) {
+    let slots = '';
+    for (let i = 0; i < 3; i++) slots += `<span class="slot${i === initials.length ? ' cur' : ''}">${initials[i] || ''}</span>`;
+    entryEl.innerHTML = `<div class="label">NEW RECORD · 이니셜 입력</div><div class="slots">${slots}</div>`
+      + `<div class="msg">${msg || `${KEY('A~Z')} 입력 &nbsp; ${KEY('BACKSPACE')} 지우기 &nbsp; ${KEY('ENTER')} 등록`}</div>`;
+    entryEl.classList.add('show');
+  }
+
+  async function submitInitials() {
+    rankMode = 'sending';
+    renderEntry('등록 중…');
+    try {
+      const res = await rankRequest('POST', { initials, time: runTime });
+      showRanking(res.top, res.rank);
+      rankDone();
+    } catch (e) {
+      rankMode = 'entry';
+      renderEntry(`등록 실패 · ${KEY('ENTER')} 다시 시도`);
+    }
+  }
+
+  function entryKey(k) {
+    if (rankMode !== 'entry') return;
+    const m = /^Key([A-Z])$/.exec(k);
+    if (m && initials.length < 3) { initials += m[1]; renderEntry(''); }
+    else if (k === 'Backspace' && initials.length) { initials = initials.slice(0, -1); renderEntry(''); }
+    else if (k === 'Enter' && initials.length === 3) submitInitials();
   }
 
   const KEY = k => `<span class="key">${k}</span>`;
@@ -332,11 +413,11 @@
     okTextEl.textContent = last ? 'ALL CLEAR' : 'MISSION SUCCESS';
     clearTimeEl.textContent = `CLEAR TIME ${elapsed.toFixed(3)}s`;
     totalTimeEl.textContent = `TOTAL ${totalTime.toFixed(3)}s`;
-    if (last) showRanking(addRecord(totalTime)); else rankingEl.classList.remove('show');
-    successPromptEl.innerHTML = last
-      ? `처음부터 ${KEY('SPACE')} &nbsp; 타이틀로 ${KEY('ENTER')}`
-      : `다음 스테이지 ${KEY('SPACE')} &nbsp; 타이틀로 ${KEY('ENTER')}`;
+    rankingEl.classList.remove('show');
+    entryEl.classList.remove('show');
+    successPromptEl.innerHTML = `다음 스테이지 ${KEY('SPACE')} &nbsp; 타이틀로 ${KEY('ENTER')}`;
     setState('success');
+    if (last) finishRun(totalTime);
   }
 
   function tryMove(dir) {
@@ -355,11 +436,16 @@
 
   window.addEventListener('keydown', e => {
     const k = e.code;
-    if (['ArrowLeft', 'ArrowRight', 'Space', 'Enter', 'ArrowUp', 'ArrowDown'].includes(k)) e.preventDefault();
+    if (['ArrowLeft', 'ArrowRight', 'Space', 'Enter', 'ArrowUp', 'ArrowDown', 'Backspace'].includes(k)) e.preventDefault();
     if (e.repeat) return;
 
+    if (state === 'success' && rankMode) { entryKey(k); return; } // 랭킹 조회·이니셜 입력 중
+
     if (state === 'title') {
-      if (k === 'Enter' || k === 'Space') { stage = 1; totalTime = 0; startGame(); }
+      if (k === 'Enter' || k === 'Space') {
+        stage = 1; totalTime = 0; startGame();
+        rankRequest('GET').catch(() => {}); // 잠든 서버를 미리 깨워 둠
+      }
     } else if (state === 'play') {
       if (k === 'ArrowLeft') tryMove('L');
       else if (k === 'ArrowRight') tryMove('R');
